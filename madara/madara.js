@@ -184,6 +184,9 @@ function imageFrom(node) {
     var set = trimmed(node.attr('data-srcset')) || trimmed(node.attr('srcset'));
     if (set) raw = trimmed(set.split(',')[0].split(/\s+/)[0]);
   }
+  // A title with no cover gets the theme's one-pixel blank, under its own
+  // name on some sites (`uploads/dflazy-2284.jpg`). No cover beats a blank one.
+  if (/\/dflazy[^\/]*$/i.test(raw)) return '';
   return raw ? host.absoluteUrl(raw) : '';
 }
 

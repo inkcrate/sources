@@ -9,11 +9,13 @@
  * walk and no private endpoint to depend on.
  *
  * It is its own engine rather than a manifest line on FreeWebNovel's because
- * nothing about the markup is shared: listings are table rows, prose is
+ * nothing about the markup is shared: listings are cards, prose is
  * `<br>`-separated inside one container, and chapter URLs are numeric ids.
  *
- * Nine things about the site shape this file, every one measured live on
- * 2026-09-17 through the app's own client (the site 403s `curl`, so nothing
+ * The site redesigned its lists and search between then and 2026-12-24: tables
+ * became cards with covers, and every list moved. Novel and chapter addresses
+ * did not change, so nothing anyone had saved broke. The list and search notes
+ * below are from 24 Dec; the rest were measured live on 2026-09-17 through the app's own client (the site 403s `curl`, so nothing
  * here was learned from a script):
  *
  *  - **Paragraphs are separated by `<br><br>` and are not wrapped in anything.**
@@ -47,24 +49,16 @@
  *    belongs, repeats nine rows, and files four other people's novels as
  *    chapters of this one.
  *
- *  - **The listing pager is dead markup and it lies.** Every ranking page ships
- *    its pager commented out, pointing at `/allvisit-2.html` — which answers
- *    404. The pagination that works is the listing's own stem with `-N`:
- *    `/ranking-2.html` and `/ranking-40.html` both return twenty fresh rows.
- *    So no pager is read anywhere in this file; the page number is built, and
- *    the end of a listing is "the page returned nothing".
+ *  - **A listing's page number is a path segment**: `/rank/power/`, then
+ *    `/rank/power/2/`, fifty novels each. Past the end is a 404. The number is
+ *    built here, and the end of a listing is "the page returned nothing".
  *
- *  - **Search is a query the site does not advertise**, `/index.php` with
- *    `s=so&module=book&keyword=…`, and it is accurate: "Ascendance of a
- *    Bookworm" returns exactly one row. A route it doesn't recognise —
- *    `/search-keyword-x.html`, which its own `robots.txt` names — answers
- *    **HTTP 200 with the homepage**, whose "Latest Release Novel" block is a
- *    table of twenty rows in the same markup as a result list. Read as results
- *    that is twenty unrelated novels for every query, and on the import screen
- *    it is worse: a book the user owns gets matched against whatever the site
- *    posted this morning. A search page states so in its own `<title>` and
- *    carries no `<h3>` heading where every listing has one; anything else
- *    throws.
+ *  - **A search that found nothing still shows novels.** `/search?q=…` says
+ *    "Found 0 matching novel(s)" and then fills the same grid with six
+ *    recommendations in the same cards. Read as results, a book the site
+ *    doesn't have gets matched to somebody else's on the import screen. The
+ *    count is what decides, and a page with no count is not a search page, so
+ *    it throws.
  *
  *  - **A scattered "P" is not a paragraph.** The machine translation leaves a
  *    bare capital P between paragraphs — twelve of them in the 272 of Bookworm
@@ -84,42 +78,24 @@
  *    hidden one is the one worth having, which is the opposite of the usual
  *    rule about hidden text.
  *
- * ── Covers, deliberately ────────────────────────────────────────────────────
- *
- * **No listing on this site carries cover art, and neither does search.** They
- * are table rows of titles; the art exists only on a novel's own page. Fetching
- * it for a shelf would be one request per row — twenty per listing — so shelves
- * show `MangaCover`'s gradient placeholder, the same as Dynasty's. What is
- * checked instead is the cover of a novel the reader *opened*, which is the one
- * the app puts on the title screen and in the library, and which the live test
- * fetches the way a grid cell does.
- *
  * ── What a manifest may set (`host.options`, all values are strings) ─────────
  *
- *   popularPath   listing stem for the popular shelf, default "ranking"
- *   latestPath    listing stem for the latest shelf, default "lastupdate"
- *   searchPath    where a query goes, default "/index.php"
- *   searchParams  the fixed part of a search query, default "s=so&module=book"
- *   searchField   the field the query itself goes in, default "keyword"
+ *   popularPath   listing path for the popular shelf, default "rank/power"
+ *   latestPath    listing path for the latest shelf, default "rank/latest"
+ *   searchPath    where a query goes, default "/search"
+ *   searchField   the field the query itself goes in, default "q"
  *
  * No selectors here, deliberately: `HTMLSelector` degrades silently, so a
  * mistyped one in a manifest gives wrong rows rather than an error.
  */
 
-// A listing page holds twenty rows. The app reads "twenty came back" as
-// "there is more", which is right — the ranking runs to 1,685 pages.
-var LISTING_PAGE_SIZE = 20;
-
 var SELECTORS = {
-  // Every listing and the search results use one table in `div.section3`.
-  // Scoped to it because the homepage — which a bad search route returns —
-  // carries a second table of recommendations above its own.
-  row: 'div.section3 table tr',
-  rowLink: 'a',
-  // A listing page has a heading over its table ("Power Ranking", "Latest
-  // Release"). A search results page has none, which is what tells the two
-  // apart when the site substitutes one for the other.
-  listingHeading: 'div.section3 h3',
+  // Every listing and the search results use one grid of cards. The homepage
+  // has other shelves, so this stays scoped to the grid.
+  row: 'div.novel-card-grid article.novel-card',
+  // The title's own link. The cover, tags and newest chapter link too.
+  rowLink: 'h2.novel-card-title a',
+  rowCover: 'a.novel-card-cover img',
 
   detailTitle: 'div.book-info h1',
   detailCover: 'div.book-img img',
@@ -156,16 +132,11 @@ function pageNumber(page) {
   return (isNaN(n) || n < 1) ? 1 : n;
 }
 
-/**
- * `/ranking.html` for page one, `/ranking-3.html` after that.
- *
- * Built rather than read out of the page's own pager, which is commented out
- * and points at a path that 404s. See the header note.
- */
-function listingUrl(stem, page) {
-  var clean = String(stem || '').replace(/^\/+/, '').replace(/\.html$/i, '');
+/** `/rank/power/` for page one, `/rank/power/3/` after that. */
+function listingUrl(path, page) {
+  var clean = String(path || '').replace(/^\/+|\/+$/g, '');
   var n = pageNumber(page);
-  return host.baseUrl + '/' + clean + (n === 1 ? '' : '-' + n) + '.html';
+  return host.baseUrl + '/' + clean + '/' + (n === 1 ? '' : n + '/');
 }
 
 // MARK: - Addresses
@@ -215,15 +186,7 @@ function chapterSequence(url) {
 
 // MARK: - Listings and search
 
-/**
- * One row of a listing or a search result.
- *
- * The novel's anchor is the first one in the row that is a novel address; the
- * cells before it are the rank number and, on a search page, the genre. The
- * anchor's own text is the title — there are no badges in these headings, and
- * `title` is absent — but it is trimmed, because the site indents its markup
- * inside the anchor.
- */
+/** One card of a listing or a search result. */
 function entryFrom(row) {
   var links = row.select(SELECTORS.rowLink);
   for (var i = 0; i < links.length; i++) {
@@ -232,10 +195,10 @@ function entryFrom(row) {
     var title = String(links[i].attr('title') || '').trim() || links[i].text().trim();
     title = title.replace(/\s+/g, ' ');
     if (!title) continue;
-    // No `thumbnailUrl`: nothing on this site's listings carries one, and an
-    // empty string would read as a cover that failed rather than one that was
-    // never there. See the header note.
-    return { url: path, title: title };
+    var entry = { url: path, title: title };
+    var cover = coverFrom(row.selectFirst(SELECTORS.rowCover));
+    if (cover) entry.thumbnailUrl = cover;
+    return entry;
   }
   return null;
 }
@@ -246,9 +209,6 @@ function rowsIn(doc) {
   var seen = {};
   for (var i = 0; i < rows.length; i++) {
     var entry = entryFrom(rows[i]);
-    // Keyed by path and merged. A row links its novel once today, but the
-    // "Recommended Reading" panels repeat titles across blocks and a listing
-    // that gains a cover anchor tomorrow would double every row.
     if (!entry || seen[entry.url]) continue;
     seen[entry.url] = true;
     out.push(entry);
@@ -272,24 +232,17 @@ function listing(stem, page) {
   return rowsIn(host.html.parse(body));
 }
 
-function documentTitle(body) {
-  return host.regex.first('<title[^>]*>([\\s\\S]*?)<\\/title>', 'i', String(body || '')) || '';
-}
-
 /**
- * Whether the site actually ran the search.
+ * How many novels the site says it found, or -1 when the page isn't a search.
  *
- * It answers a route it doesn't recognise with HTTP 200 and its **homepage**,
- * whose "Latest Release Novel" block is a table of twenty rows in exactly the
- * markup a result list uses. Read as results, every query returns the same
- * twenty unrelated novels — and the import screen would match somebody's
- * library against them. Two signals, either of which is enough: the site titles
- * the page "Search - Novelhall", and a search page is the only one with no
- * heading above its table.
+ * Read from "Found <strong>12</strong> matching novel(s)." An empty search still
+ * shows six recommendations as cards, so the cards can't say it.
  */
-function isSearchResult(body, doc) {
-  if (/^\s*search\b/i.test(documentTitle(body))) return true;
-  return !doc.selectFirst(SELECTORS.listingHeading);
+function foundCount(body) {
+  var raw = host.regex.first('Found\\s*(?:<[^>]*>)?\\s*([\\d,]+)\\s*(?:<[^>]*>)?\\s*matching', 'i', String(body || ''));
+  if (!raw) return -1;
+  var n = parseInt(String(raw).replace(/,/g, ''), 10);
+  return isNaN(n) ? -1 : n;
 }
 
 // MARK: - Details
@@ -514,37 +467,35 @@ function paragraphsIn(container, heading) {
 
 var SourceBundle = {
   fetchPopular: function (page) {
-    return listing(option('popularPath', 'ranking'), page);
+    return listing(option('popularPath', 'rank/power'), page);
   },
 
   fetchLatest: function (page) {
-    return listing(option('latestPath', 'lastupdate'), page);
+    return listing(option('latestPath', 'rank/latest'), page);
   },
 
   /**
    * Search.
    *
-   * One page only: the results page carries an empty pager and every query
-   * measured came back well inside one page of twenty. Asking for page two
-   * would re-run the same query and hand the host the same rows again, which it
-   * would read as more results.
+   * One page only: the best match is on the first, and asking again could hand
+   * the host the same rows, which it would read as more results.
    */
   fetchSearch: function (text, page) {
     var query = String(text || '').trim();
     if (!query || pageNumber(page) > 1) return [];
 
-    var url = host.baseUrl + option('searchPath', '/index.php')
-      + '?' + option('searchParams', 's=so&module=book')
-      + '&' + option('searchField', 'keyword') + '=' + encodeURIComponent(query);
+    var url = host.baseUrl + option('searchPath', '/search')
+      + '?' + option('searchField', 'q') + '=' + encodeURIComponent(query);
     var body = host.http.get(url);
-    var doc = host.html.parse(body);
 
-    // See `isSearchResult`. An empty list here must mean "this novel is not on
-    // this site" and nothing else, because that answer is what the import
-    // screen files a book under.
-    if (!isSearchResult(body, doc)) {
+    // An empty list here must mean "this novel is not on this site" and nothing
+    // else, because that answer is what the import screen files a book under.
+    var found = foundCount(body);
+    if (found < 0) {
       throw new Error('This site did not run the search. It may be having trouble; try again in a moment.');
     }
+    if (found === 0) return [];
+    var doc = host.html.parse(body);
     return rowsIn(doc);
   },
 
@@ -556,9 +507,9 @@ var SourceBundle = {
     var doc = host.html.parse(body);
 
     var heading = doc.selectFirst(SELECTORS.detailTitle);
-    // `og:title` first because it is the clean name; the heading is the
-    // fallback for a page rendered without the metadata.
-    var title = metaContent(body, 'og:title').trim() || (heading ? heading.text().trim() : '');
+    // The heading is the clean name; `og:title` ends in " - Novelhall".
+    var title = (heading ? heading.text().trim() : '')
+      || metaContent(body, 'og:title').replace(/\s*-\s*novelhall\s*$/i, '').trim();
     if (!title) {
       throw new Error('This site did not send the novel\'s page; it may have been removed.');
     }
